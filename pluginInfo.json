@@ -7,13 +7,34 @@
 	"srcURL": "https://github.com/mryan231991/fpp-plugin-rrl-recorder.git",
 	"bugURL": "https://github.com/mryan231991/fpp-plugin-rrl-recorder/issues",
 	"allowUpdates": 1,
+	"privacy": {
+		"summary": "Reads your show's public Remote Falcon data and saves request counts to your own GitHub repo. Nothing is sent to GitHub until you save a token.",
+		"sends": [
+			{
+				"to": "remotefalcon.com",
+				"what": "your Remote Falcon show name",
+				"why": "to read the public queue, now-playing song and Viewer Control state",
+				"alwaysOn": true
+			},
+			{
+				"to": "api.github.com",
+				"what": "your GitHub token and song request counts",
+				"why": "to save stats.json to the repo you choose",
+				"alwaysOn": false
+			}
+		]
+	},
 	"versions": [
 		{
 			"minFPPVersion": "8.0",
 			"maxFPPVersion": "0",
 			"branch": "main",
 			"sha": "",
-			"dependencies": { "plugins": [], "packages": [], "scripts": [] }
+			"dependencies": {
+				"plugins": [],
+				"packages": [],
+				"scripts": []
+			}
 		}
 	]
 }
