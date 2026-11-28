@@ -106,7 +106,7 @@ if ($rrlAction !== '') {
 </div>
 
 <script>
-var rrlUrl = 'plugin.php?plugin=<?php echo htmlspecialchars($plugin, ENT_QUOTES); ?>&page=recorder.php&nopage=1&action=';
+var rrlUrl = 'plugin.php?plugin=<?php echo rawurlencode(basename(__DIR__)); ?>&page=recorder.php&nopage=1&action=';
 var rrlFormLoaded = false;
 function rrlAgo(iso) {
 	if (!iso) return '';
