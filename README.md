@@ -6,8 +6,10 @@ its "Hot tonight" and "Fan favorites" badges.
 
 ## Install
 
-1. In FPP: **Content Setup → Plugin Manager**. Paste this into the plugin info URL box and click **Retrieve Plugin Info**, then **Install**:
-   `https://raw.githubusercontent.com/mryan231991/fpp-plugin-rrl-recorder/main/pluginInfo.json`
+1. In FPP: **Content Setup → Plugin Manager**. Paste `https://github.com/mryan231991/fpp-plugin-rrl-recorder`
+   into the **Find a Plugin** box, then click **Install** on the card that appears.
+   FPP only loads plugins from a URL there when its user interface level is set to Developer
+   (FPP Settings → UI); set it back afterwards if you like.
 2. Open **Content Setup → Request Recorder**.
 3. Paste a GitHub token and click **Save**, then **Test**. It should end with `TEST PASSED`.
 
