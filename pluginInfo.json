@@ -1,0 +1,19 @@
+{
+	"repoName": "fpp-plugin-rrl-recorder",
+	"name": "Rocky Ridge Lights Request Recorder",
+	"author": "mryan231991",
+	"description": "Counts Remote Falcon song requests while Viewer Control is on and saves them to stats.json in a GitHub repo, for the Rocky Ridge Lights viewer page's Hot tonight and Fan favorites badges.",
+	"homeURL": "https://github.com/mryan231991/fpp-plugin-rrl-recorder",
+	"srcURL": "https://github.com/mryan231991/fpp-plugin-rrl-recorder.git",
+	"bugURL": "https://github.com/mryan231991/fpp-plugin-rrl-recorder/issues",
+	"allowUpdates": 1,
+	"versions": [
+		{
+			"minFPPVersion": "8.0",
+			"maxFPPVersion": "0",
+			"branch": "main",
+			"sha": "",
+			"dependencies": { "plugins": [], "packages": [], "scripts": [] }
+		}
+	]
+}
