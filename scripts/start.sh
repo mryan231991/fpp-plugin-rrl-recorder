@@ -10,7 +10,7 @@ mkdir -p "${MEDIADIR}/plugindata" "${MEDIADIR}/logs"
 running() {
     [ -f "$PIDFILE" ] || return 1
     local p; p=$(cat "$PIDFILE" 2>/dev/null)
-    [ -n "$p" ] && tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q 'recorder.py'
+    [ -n "$p" ] && [ -r "/proc/$p/cmdline" ] && tr '\0' ' ' < "/proc/$p/cmdline" 2>/dev/null | grep -q 'recorder.py'
 }
 
 stop() {
