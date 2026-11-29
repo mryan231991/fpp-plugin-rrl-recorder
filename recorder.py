@@ -21,6 +21,7 @@ MEDIA = os.environ.get('MEDIADIR', '/home/fpp/media')
 CONFIG = os.path.join(MEDIA, 'config', 'rrl-recorder.json')
 STATUS = os.path.join(MEDIA, 'plugindata', 'rrl-recorder-status.json')
 RF_API = 'https://remotefalcon.com/remote-falcon-viewer/graphql'
+FPP_STATUS = 'http://127.0.0.1/api/fppd/status'
 FILE = 'stats.json'
 BRANCH = 'main'
 POLL_ON_S = 15            # while recording
@@ -119,6 +120,23 @@ def get_show(c):
     if code != 200 or not (isinstance(j, dict) and j.get('data') and j['data'].get('getShow')):
         raise RuntimeError(f'Remote Falcon: HTTP {code}' + ('' if code != 200 else ' (show not found?)'))
     return j['data']['getShow']
+
+
+def fpp_inserted():
+    """Name of the playlist Remote Falcon inserted that FPP is playing right now, or None if FPP is
+    on its scheduled playlist. Catches requests that were queued and pulled before a poll saw them
+    (with interrupts on, a request into an empty queue starts within seconds)."""
+    try:
+        code, j = http('GET', FPP_STATUS)
+    except Exception:
+        return None
+    if code != 200 or not isinstance(j, dict) or j.get('status_name') != 'playing':
+        return None
+    cur = (j.get('current_playlist') or {}).get('playlist') or ''
+    sched = ((j.get('scheduler') or {}).get('currentPlaylist') or {}).get('playlistName') or ''
+    if not cur or not sched or cur == sched or 'psa' in cur.lower():
+        return None
+    return cur
 
 
 def night_key():
@@ -252,6 +270,7 @@ def main():
                     time.sleep(60)
                     continue
                 session = {'cfg': c, 'stats': stats, 'sha': sha, 'prev_queue': None, 'prev_playing': None,
+                           'pending': {}, 'prev_inserted': None,
                            'off_since': None, 'dirty': False, 'last_save_try': time.time(), 'last_saved': None}
                 last_err = ''
                 log('Viewer Control is on: recording night', night_key())
@@ -261,12 +280,24 @@ def main():
                 night = night_key()
                 s, n = bucket(session['stats'], night)
                 queue = {(q.get('sequence') or {}).get('name') for q in (show.get('requests') or [])} - {None, ''}
+                def count(name, how):
+                    bump(s['requests'], name); bump(n['requests'], name)
+                    s['totalRequests'] += 1; n['totalRequests'] += 1
+                    session['dirty'] = True
+                    log('request', name, how)
                 if session['prev_queue'] is not None:
                     for name in sorted(queue - session['prev_queue']):
-                        bump(s['requests'], name); bump(n['requests'], name)
-                        s['totalRequests'] += 1; n['totalRequests'] += 1
-                        session['dirty'] = True
-                        log('request', name)
+                        count(name, '')
+                        session['pending'][name] = time.time()   # counted; don't count it again when it plays
+                # A request FPP started playing. If we never saw it in the queue, count it now.
+                ins = fpp_inserted()
+                if ins and ins != session['prev_inserted']:
+                    if ins in session['pending'] or ins in queue:
+                        session['pending'].pop(ins, None)
+                    elif session['prev_inserted'] is not None or session['prev_queue'] is not None:
+                        count(ins, '(caught playing; never seen in the queue)')
+                session['prev_inserted'] = ins or ''
+                session['pending'] = {k: t for k, t in session['pending'].items() if k in queue or time.time() - t < 30 * 60}
                 playing = (show.get('playingNowSequence') or {}).get('name') or show.get('playingNow') or ''
                 if session['prev_playing'] is not None and playing and playing != session['prev_playing']:
                     bump(s['plays'], playing); bump(n['plays'], playing)
