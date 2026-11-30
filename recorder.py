@@ -2,8 +2,8 @@
 """Rocky Ridge Lights request recorder (FPP plugin).
 
 Runs in the background on the FPP player from boot. It watches Remote Falcon's public
-viewer API and, whenever Viewer Control is on, counts (a) each song that newly appears in
-the request queue and (b) each song that starts playing. Totals are saved to stats.json in
+viewer API and, whenever Viewer Control is on, counts (a) each request, read from
+the Remote Falcon plugin's log (each request it plays) and (b) each song that starts playing. Totals are saved to stats.json in
 the GitHub repo every 10 minutes at most, and 20 minutes after Viewer Control turns off.
 The viewer page reads stats.json for "Hot tonight" and "Fan favorites".
 
@@ -13,7 +13,7 @@ saved change applies without a restart.
   python3 recorder.py          run the recorder (normally started by scripts/start.sh)
   python3 recorder.py --test   check Remote Falcon and the GitHub token once, then exit
 """
-import base64, json, os, signal, sys, time, urllib.error, urllib.request
+import base64, json, os, re, signal, sys, time, urllib.error, urllib.request
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -21,7 +21,9 @@ MEDIA = os.environ.get('MEDIADIR', '/home/fpp/media')
 CONFIG = os.path.join(MEDIA, 'config', 'rrl-recorder.json')
 STATUS = os.path.join(MEDIA, 'plugindata', 'rrl-recorder-status.json')
 RF_API = 'https://remotefalcon.com/remote-falcon-viewer/graphql'
-FPP_STATUS = 'http://127.0.0.1/api/fppd/status'
+RF_LOG = os.path.join(MEDIA, 'logs', 'plugin-remote-falcon.log')
+CURSOR = os.path.join(MEDIA, 'plugindata', 'rrl-recorder-cursor.json')
+RF_LINE = re.compile(r'^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d [AP]M): (?:Playing|Queuing) requested sequence (.+?) at index \d+\s*$')
 FILE = 'stats.json'
 BRANCH = 'main'
 POLL_ON_S = 15            # while recording
@@ -122,21 +124,46 @@ def get_show(c):
     return j['data']['getShow']
 
 
-def fpp_inserted():
-    """Name of the playlist Remote Falcon inserted that FPP is playing right now, or None if FPP is
-    on its scheduled playlist. Catches requests that were queued and pulled before a poll saw them
-    (with interrupts on, a request into an empty queue starts within seconds)."""
+def load_cursor():
     try:
-        code, j = http('GET', FPP_STATUS)
-    except Exception:
-        return None
-    if code != 200 or not isinstance(j, dict) or j.get('status_name') != 'playing':
-        return None
-    cur = (j.get('current_playlist') or {}).get('playlist') or ''
-    sched = ((j.get('scheduler') or {}).get('currentPlaylist') or {}).get('playlistName') or ''
-    if not cur or not sched or cur == sched or 'psa' in cur.lower():
-        return None
-    return cur
+        return datetime.fromisoformat(json.load(open(CURSOR))['last'])
+    except (OSError, ValueError, KeyError, TypeError):
+        # First run: start from the beginning of tonight's show night (6 AM).
+        n = datetime.now(TZ) - timedelta(hours=6)
+        return n.replace(hour=6, minute=0, second=0, microsecond=0, tzinfo=None)
+
+
+def save_cursor(ts):
+    try:
+        tmp = CURSOR + '.tmp'
+        with open(tmp, 'w') as f:
+            json.dump({'last': ts.isoformat()}, f)
+        os.replace(tmp, CURSOR)
+    except OSError as e:
+        log('cursor write failed', e)
+
+
+def new_requests(cursor):
+    """Requests the Remote Falcon FPP plugin handed to FPP after `cursor`, from its own log.
+    It logs every request it plays ("Playing" with interrupts, "Queuing" otherwise), so this
+    catches requests that come and go between polls. PSAs are skipped."""
+    out = []
+    try:
+        lines = open(RF_LOG, errors='replace').read().splitlines()
+    except OSError:
+        return out
+    for line in lines:
+        m = RF_LINE.match(line)
+        if not m:
+            continue
+        try:
+            ts = datetime.strptime(m.group(1), '%Y-%m-%d %I:%M:%S %p')
+        except ValueError:
+            continue
+        name = m.group(2).strip()
+        if ts > cursor and 'psa' not in name.lower():
+            out.append((ts, name))
+    return out
 
 
 def night_key():
@@ -270,7 +297,6 @@ def main():
                     time.sleep(60)
                     continue
                 session = {'cfg': c, 'stats': stats, 'sha': sha, 'prev_queue': None, 'prev_playing': None,
-                           'pending': {}, 'prev_inserted': None,
                            'off_since': None, 'dirty': False, 'last_save_try': time.time(), 'last_saved': None}
                 last_err = ''
                 log('Viewer Control is on: recording night', night_key())
@@ -280,24 +306,17 @@ def main():
                 night = night_key()
                 s, n = bucket(session['stats'], night)
                 queue = {(q.get('sequence') or {}).get('name') for q in (show.get('requests') or [])} - {None, ''}
-                def count(name, how):
-                    bump(s['requests'], name); bump(n['requests'], name)
-                    s['totalRequests'] += 1; n['totalRequests'] += 1
+                # Requests: read from the Remote Falcon plugin's log, which records each one FPP plays.
+                cursor = load_cursor()
+                for ts, name in new_requests(cursor):
+                    rn = (ts - timedelta(hours=6)).strftime('%Y-%m-%d')
+                    rs, rnb = bucket(session['stats'], rn)
+                    bump(rs['requests'], name); bump(rnb['requests'], name)
+                    rs['totalRequests'] += 1; rnb['totalRequests'] += 1
                     session['dirty'] = True
-                    log('request', name, how)
-                if session['prev_queue'] is not None:
-                    for name in sorted(queue - session['prev_queue']):
-                        count(name, '')
-                        session['pending'][name] = time.time()   # counted; don't count it again when it plays
-                # A request FPP started playing. If we never saw it in the queue, count it now.
-                ins = fpp_inserted()
-                if ins and ins != session['prev_inserted']:
-                    if ins in session['pending'] or ins in queue:
-                        session['pending'].pop(ins, None)
-                    elif session['prev_inserted'] is not None or session['prev_queue'] is not None:
-                        count(ins, '(caught playing; never seen in the queue)')
-                session['prev_inserted'] = ins or ''
-                session['pending'] = {k: t for k, t in session['pending'].items() if k in queue or time.time() - t < 30 * 60}
+                    cursor = max(cursor, ts)
+                    log('request', name, ts.strftime('%I:%M:%S %p'))
+                    save_cursor(cursor)
                 playing = (show.get('playingNowSequence') or {}).get('name') or show.get('playingNow') or ''
                 if session['prev_playing'] is not None and playing and playing != session['prev_playing']:
                     bump(s['plays'], playing); bump(n['plays'], playing)
