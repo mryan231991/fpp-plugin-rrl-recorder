@@ -81,7 +81,7 @@ def gh_load(c):
     """Returns (stats, sha) for stats.json on GitHub."""
     code, j = gh(c, 'GET', f'/contents/{FILE}?ref={BRANCH}')
     if code == 404:
-        return {'updated': None, 'months': {}}, None
+        return {'updated': None, 'seasons': {}}, None
     if code != 200:
         raise RuntimeError('GitHub read failed: ' + gh_msg(code, j))
     try:
@@ -90,7 +90,22 @@ def gh_load(c):
         stats = {}
     if not isinstance(stats, dict):
         stats = {}
-    stats.setdefault('months', {})
+    stats.setdefault('seasons', {})
+    if 'months' in stats:          # older files grouped by month: regroup every night by season
+        for m in stats.pop('months').values():
+            for night, nb in (m.get('nights') or {}).items():
+                _, sn = bucket(stats, night)
+                for k in ('requests', 'plays'):
+                    for name, c in (nb.get(k) or {}).items():
+                        sn[k][name] = sn[k].get(name, 0) + c
+                sn['totalRequests'] += nb.get('totalRequests', 0)
+        for sb in stats['seasons'].values():   # season totals = sum of its nights
+            sb.update(requests={}, plays={}, totalRequests=0)
+            for nb in sb['nights'].values():
+                for k in ('requests', 'plays'):
+                    for name, c in nb[k].items():
+                        sb[k][name] = sb[k].get(name, 0) + c
+                sb['totalRequests'] += nb['totalRequests']
     return stats, j['sha']
 
 
@@ -171,8 +186,39 @@ def night_key():
     return (datetime.now(TZ) - timedelta(hours=6)).strftime('%Y-%m-%d')
 
 
+# Holiday seasons: the same windows the viewer page uses to switch its theme (SETTINGS.seasons in
+# index.html: theme, from, to as MM-DD; a window can wrap the new year). A night outside every
+# window is filed under "off-YYYY".
+SEASONS = [('halloween', '09-01', '11-03'), ('christmas', '11-04', '01-10')]
+
+
+def season_key(night):
+    """'christmas-2026' for any show night from Nov 4, 2026 through Jan 10, 2027."""
+    y, md = int(night[:4]), night[5:]
+    for theme, frm, to in SEASONS:
+        if (frm <= md <= to) if frm <= to else (md >= frm or md <= to):
+            return f"{theme}-{y - 1 if frm > to and md <= to else y}"
+    return f'off-{y}'
+
+
+def load_seasons(c):
+    """Read the theme windows from the page itself so the two never disagree."""
+    global SEASONS
+    code, j = gh(c, 'GET', f'/contents/index.html?ref={BRANCH}')
+    if code != 200:
+        return
+    try:
+        html = base64.b64decode(j['content']).decode('utf-8', 'replace')
+    except ValueError:
+        return
+    found = re.findall(r"theme:\s*'(\w+)',\s*from:\s*'(\d\d-\d\d)',\s*to:\s*'(\d\d-\d\d)'", html)
+    if found and found != SEASONS:
+        SEASONS = found
+        log('season windows from index.html:', found)
+
+
 def bucket(stats, night):
-    s = stats['months'].setdefault(night[:7], {})
+    s = stats['seasons'].setdefault(season_key(night), {})
     for k, v in (('requests', {}), ('plays', {}), ('totalRequests', 0), ('nights', {})):
         s.setdefault(k, v)
     n = s['nights'].setdefault(night, {})
@@ -289,6 +335,7 @@ def main():
             on = bool((show.get('preferences') or {}).get('viewerControlEnabled'))
             if on and session is None:
                 try:
+                    load_seasons(c)
                     stats, sha = gh_load(c)
                 except Exception as e:
                     last_err = str(e)
