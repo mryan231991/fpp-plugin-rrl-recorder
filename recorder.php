@@ -72,6 +72,8 @@ if ($rrlAction !== '') {
 	<h2>Request Recorder</h2>
 	<p class="rrl-hint">Counts Remote Falcon song requests while Viewer Control is on and saves them to
 		<code>stats.json</code> in your GitHub repo, for the viewer page's "Hot tonight" and "Fan favorites".</p>
+	<p>📱 <a href="plugin.php?plugin=<?php echo rawurlencode(basename(__DIR__)); ?>&page=picker.php&nopage=1"><b>Owner song picker</b></a>
+		<span class="rrl-hint">— request songs without them counting in the stats. Bookmark it on your phone (home Wi-Fi).</span></p>
 
 	<div class="rrl-card">
 		<div class="rrl-big"><span id="rrlDot" class="rrl-dot"></span><span id="rrlState">Loading…</span></div>

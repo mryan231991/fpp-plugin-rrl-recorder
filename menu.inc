@@ -1,11 +1,17 @@
 <?php
-# Adds "Request Recorder" under Content Setup.
+# Adds "Request Recorder" and "Owner Song Picker" under Content Setup.
 $menuEntries = Array(
 	Array(
 		'text' => 'Request Recorder',
 		'type' => 'content',
 		'page' => 'recorder.php',
 		'wrap' => 1
+	),
+	Array(
+		'text' => 'Owner Song Picker',
+		'type' => 'content',
+		'page' => 'picker.php',
+		'wrap' => 0
 	)
 );
 

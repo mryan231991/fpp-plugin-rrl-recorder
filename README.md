@@ -34,3 +34,10 @@ The token is saved only on the FPP (`/home/fpp/media/config/rrl-recorder.json`, 
 
 Log: `/home/fpp/media/logs/rrl-recorder.log` (also shown on the plugin page).
 Status: `/home/fpp/media/plugindata/rrl-recorder-status.json`.
+
+## Owner song picker
+
+Content Setup → **Owner Song Picker** (or `http://<fpp>/plugin.php?plugin=fpp-plugin-rrl-recorder&page=picker.php&nopage=1`,
+bookmarked on your phone on home Wi-Fi). Songs requested here go into the normal Remote Falcon line, but the
+recorder doesn't count them: each one is noted in `plugindata/rrl-owner.json`, and when the Remote Falcon plugin
+plays that song (within 3 hours), the recorder skips it.

@@ -23,6 +23,8 @@ STATUS = os.path.join(MEDIA, 'plugindata', 'rrl-recorder-status.json')
 RF_API = 'https://remotefalcon.com/remote-falcon-viewer/graphql'
 RF_LOG = os.path.join(MEDIA, 'logs', 'plugin-remote-falcon.log')
 CURSOR = os.path.join(MEDIA, 'plugindata', 'rrl-recorder-cursor.json')
+OWNER = os.path.join(MEDIA, 'plugindata', 'rrl-owner.json')   # requests made from the owner picker (picker.php)
+OWNER_WINDOW_S = 3 * 3600   # an owner request can wait in line this long before it plays
 RF_LINE = re.compile(r'^(\d{4}-\d\d-\d\d \d\d:\d\d:\d\d [AP]M): (?:Playing|Queuing) requested sequence (.+?) at index \d+\s*$')
 FILE = 'stats.json'
 BRANCH = 'main'
@@ -140,22 +142,43 @@ def get_show(c):
 
 
 def load_cursor():
+    """(time of the last log line handled, ids of owner requests already matched)."""
     try:
-        return datetime.fromisoformat(json.load(open(CURSOR))['last'])
+        j = json.load(open(CURSOR))
+        return datetime.fromisoformat(j['last']), set(j.get('usedOwner') or [])
     except (OSError, ValueError, KeyError, TypeError):
         # First run: start from the beginning of tonight's show night (6 AM).
         n = datetime.now(TZ) - timedelta(hours=6)
-        return n.replace(hour=6, minute=0, second=0, microsecond=0, tzinfo=None)
+        return n.replace(hour=6, minute=0, second=0, microsecond=0, tzinfo=None), set()
 
 
-def save_cursor(ts):
+def save_cursor(ts, used):
+    try:   # forget ids the picker has already dropped from its file (it keeps two days)
+        live = {e.get('id') for e in json.load(open(OWNER))}
+        used = used & live
+    except (OSError, ValueError, TypeError, AttributeError):
+        pass
     try:
         tmp = CURSOR + '.tmp'
         with open(tmp, 'w') as f:
-            json.dump({'last': ts.isoformat()}, f)
+            json.dump({'last': ts.isoformat(), 'usedOwner': sorted(used)}, f)
         os.replace(tmp, CURSOR)
     except OSError as e:
         log('cursor write failed', e)
+
+
+def owner_match(name, ts, used):
+    """Id of an unused owner-picker request for this song made before it played, or None."""
+    try:
+        entries = json.load(open(OWNER))
+    except (OSError, ValueError):
+        return None
+    played = ts.replace(tzinfo=TZ).timestamp()
+    for e in sorted(entries if isinstance(entries, list) else [], key=lambda e: e.get('at', 0)):
+        if (e.get('name') == name and e.get('id') not in used
+                and -60 <= played - e.get('at', 0) <= OWNER_WINDOW_S):
+            return e['id']
+    return None
 
 
 def new_requests(cursor):
@@ -354,8 +377,15 @@ def main():
                 s, n = bucket(session['stats'], night)
                 queue = {(q.get('sequence') or {}).get('name') for q in (show.get('requests') or [])} - {None, ''}
                 # Requests: read from the Remote Falcon plugin's log, which records each one FPP plays.
-                cursor = load_cursor()
+                cursor, used = load_cursor()
                 for ts, name in new_requests(cursor):
+                    oid = owner_match(name, ts, used)
+                    if oid:   # requested from the owner picker: don't count it
+                        used.add(oid)
+                        cursor = max(cursor, ts)
+                        save_cursor(cursor, used)
+                        log('owner request, not counted:', name, ts.strftime('%I:%M:%S %p'))
+                        continue
                     rn = (ts - timedelta(hours=6)).strftime('%Y-%m-%d')
                     rs, rnb = bucket(session['stats'], rn)
                     bump(rs['requests'], name); bump(rnb['requests'], name)
@@ -363,7 +393,7 @@ def main():
                     session['dirty'] = True
                     cursor = max(cursor, ts)
                     log('request', name, ts.strftime('%I:%M:%S %p'))
-                    save_cursor(cursor)
+                    save_cursor(cursor, used)
                 playing = (show.get('playingNowSequence') or {}).get('name') or show.get('playingNow') or ''
                 if session['prev_playing'] is not None and playing and playing != session['prev_playing']:
                     bump(s['plays'], playing); bump(n['plays'], playing)
